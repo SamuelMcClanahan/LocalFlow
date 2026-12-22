@@ -40,6 +40,9 @@ public actor Transcriber {
 }
 
 public enum AudioCheck {
+    /// False when the microphone delivered nothing at all. Even a quiet room has some noise.
+    public static func hasSound(_ samples: [Float]) -> Bool { samples.contains { $0 != 0 } }
+
     /// True when some 100 ms stretch is louder than room silence. Speech models invent
     /// words like "Okay." for silent recordings.
     public static func hasSpeechLevel(_ samples: [Float], threshold: Float = 0.0013) -> Bool {

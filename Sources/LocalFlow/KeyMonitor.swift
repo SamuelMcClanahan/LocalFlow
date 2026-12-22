@@ -26,6 +26,8 @@ final class KeyMonitor {
     func stop() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        captureTimer?.invalidate()
+        onCapture = nil
         reset()
     }
 
@@ -35,12 +37,12 @@ final class KeyMonitor {
         isDown = false
     }
 
-    /// Reports the next usable key pressed, or nil after Escape or ten seconds.
-    func captureKey(_ done: @escaping (DictationKey?) -> Void) {
+    /// Reports the next usable key pressed, or nil after Escape or the timeout.
+    func captureKey(timeout: TimeInterval = 10, _ done: @escaping (DictationKey?) -> Void) {
         reset()
         onCapture = done
         captureTimer?.invalidate()
-        captureTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+        captureTimer = Timer.scheduledTimer(withTimeInterval: timeout, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.finishCapture(nil) }
         }
     }
@@ -65,7 +67,7 @@ final class KeyMonitor {
         finishCapture(key)
     }
 
-    private func receive(_ event: NSEvent) {
+    func receive(_ event: NSEvent) {
         if onCapture != nil { return capture(event) }
         let key = Settings.key
         switch event.type {

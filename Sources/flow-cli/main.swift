@@ -4,6 +4,7 @@ import Foundation
 
 // flow-cli <audio file>...      transcribe and clean, with timings
 // flow-cli --clean "text"...    cleanup only
+// flow-cli --mic <seconds>      record from the microphone LocalFlow would use, then transcribe and clean
 func footprintMB() -> Int {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -39,10 +40,22 @@ func samples(_ path: String) throws -> [Float] {
     return Array(UnsafeBufferPointer(start: output.floatChannelData![0], count: Int(output.frameLength)))
 }
 
+func record(_ seconds: Double) async throws -> [Float] {
+    let recorder = Recorder()
+    try await timed("open microphone") { try await recorder.start(microphone: Microphone.chosenInApp()) }
+    print("  RECORDING")
+    try await Task.sleep(for: .seconds(seconds))
+    let recording = await recorder.stop()
+    let loudest = recording.samples.map(abs).max() ?? 0
+    print("  \(recording.microphone?.name ?? "?"): \(recording.samples.count) samples, loudest \(loudest)")
+    return try recording.heard()
+}
+
 var arguments = Array(CommandLine.arguments.dropFirst())
 let cleaner = Cleaner()
 let cleanOnly = arguments.first == "--clean"
 if cleanOnly { arguments.removeFirst() }
+let useMicrophone = arguments.first == "--mic"
 print("start: \(footprintMB()) MB")
 let transcriber = Transcriber()
 if !cleanOnly { try await timed("load speech") { try await transcriber.load() } }
@@ -50,7 +63,8 @@ try await timed("load cleanup") { try await cleaner.load() }
 for argument in arguments {
     var raw = argument
     if !cleanOnly {
-        let audio = try samples(argument)
+        if useMicrophone, argument == "--mic" { continue }
+        let audio = try await useMicrophone ? record(Double(argument) ?? 4) : samples(argument)
         print(String(format: "\n%@ (%.1f s)", argument, Double(audio.count) / 16_000))
         raw = try await timed("speech") { try await transcriber.transcribe(audio) }
     }

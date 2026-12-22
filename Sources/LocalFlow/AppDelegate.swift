@@ -9,6 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let keys = KeyMonitor()
     private let dictation = Dictation()
     private var permissionTimer: Timer?
+    private var isListening = false
+    private var shownState = ""
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -16,6 +18,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.menu = menu
         updateIcon()
         dictation.onChange = { [weak self] in self?.updateIcon() }
+        dictation.onMicrophoneLost = { [weak self] in self?.keys.reset() }
         keys.onAction = { [weak self] in self?.dictation.perform($0) }
         keys.onEscape = { [weak self] in self?.dictation.cancelJobs() }
         Task {
@@ -25,36 +28,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// macOS gives no callback when Accessibility is granted, so check until it is.
+    private var microphoneAllowed: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
+
     private func startKeys() {
         let prompt = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        if AXIsProcessTrustedWithOptions(prompt) { return keys.start() }
-        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
-            guard AXIsProcessTrusted() else { return }
-            timer.invalidate()
-            MainActor.assumeIsolated { self?.keys.start() }
+        _ = AXIsProcessTrustedWithOptions(prompt)
+        checkPermissions(announce: false)
+        // macOS doesn't report permission changes, and they can happen at any time.
+        let timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkPermissions(announce: true) }
         }
+        timer.tolerance = 1
+        permissionTimer = timer
+    }
+
+    /// Starts or stops watching the key to match Accessibility, and refreshes the icon.
+    private func checkPermissions(announce: Bool) {
+        let accessibility = AXIsProcessTrusted()
+        if accessibility != isListening {
+            isListening = accessibility
+            if accessibility {
+                keys.start()
+                if announce { dictation.tell(startMessage, seconds: 4) }
+            } else {
+                dictation.perform(.cancel)
+                keys.stop()
+                // Also replaces the "Press the key" prompt if one was showing.
+                dictation.tell("Accessibility is off. Allow it from the LocalFlow menu", seconds: 4)
+            }
+        }
+        updateIcon()
+    }
+
+    private var startMessage: String {
+        if dictation.speechFailed { return "Speech model failed to load" }
+        if !microphoneAllowed { return "Allow the microphone from the LocalFlow menu" }
+        return "Ready. Hold \(Settings.key.title) to dictate"
     }
 
     private func updateIcon() {
-        let name = dictation.isRecording ? "mic.fill" : dictation.speechReady ? "waveform" : "hourglass"
-        status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "LocalFlow")
+        let (name, state) =
+            if dictation.isRecording { ("mic.fill", "listening") }
+            else if dictation.speechFailed { ("exclamationmark.triangle", "speech model failed to load") }
+            else if !dictation.speechReady { ("hourglass", "loading") }
+            else if microphoneAllowed && AXIsProcessTrusted() { ("waveform", "ready") }
+            else { ("exclamationmark.triangle", "permission needed") }
+        guard state != shownState else { return }
+        shownState = state
+        status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "LocalFlow, \(state)")
     }
 
     // MARK: Menu
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        let microphone = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        updateIcon()
+        let microphone = microphoneAllowed
         let accessibility = AXIsProcessTrusted()
-        if !dictation.speechReady {
+        if dictation.speechFailed {
+            menu.addItem(info("Speech model failed to load"))
+        } else if !dictation.speechReady {
             menu.addItem(info("Loading speech model…"))
         } else if microphone && accessibility {
             menu.addItem(info("Hold \(Settings.key.title) to dictate"))
             menu.addItem(info("Double-tap for hands-free, Esc to cancel"))
         }
         if !microphone { menu.addItem(item("Allow Microphone…", #selector(openMicrophone))) }
-        if !accessibility { menu.addItem(item("Allow Accessibility…", #selector(openAccessibility))) }
+        if !accessibility {
+            menu.addItem(item("Allow Accessibility…", #selector(openAccessibility)))
+            // An entry left by an earlier build looks switched on but doesn't count.
+            menu.addItem(info("Already on there? Remove it with −, then add it back"))
+        }
         menu.addItem(.separator())
 
         let keyMenu = NSMenu()
@@ -70,6 +114,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             keyMenu.addItem(item("Press a Key…", #selector(captureKey)))
         }
         menu.addItem(submenu("Dictation Key", keyMenu))
+
+        menu.addItem(submenu("Microphone", microphoneMenu()))
 
         let cleanup = item("Clean Up Text", #selector(toggleCleanup))
         cleanup.state = Settings.cleanup ? .on : .off
@@ -91,6 +137,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
         menu.addItem(withTitle: "Quit LocalFlow", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    }
+
+    private func microphoneMenu() -> NSMenu {
+        let menu = NSMenu()
+        let chosen = Settings.microphone
+        let all = Microphone.connected()
+        let automatic = item(
+            "Automatic" + (Microphone.toUse(chosen: nil).map { " (\($0.name))" } ?? ""), #selector(chooseMicrophone))
+        automatic.state = chosen == nil ? .on : .off
+        menu.addItem(automatic)
+        menu.addItem(.separator())
+        for microphone in all {
+            let entry = item(microphone.name, #selector(chooseMicrophone))
+            entry.representedObject = microphone.id
+            entry.state = microphone.id == chosen ? .on : .off
+            menu.addItem(entry)
+        }
+        if let chosen, !all.contains(where: { $0.id == chosen }) {
+            menu.addItem(info("Your choice isn't connected, so Automatic is used"))
+        }
+        return menu
     }
 
     private func info(_ title: String) -> NSMenuItem {
@@ -125,6 +192,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             if let key { Settings.key = key }
             self?.dictation.tell(key.map { "Hold \($0.title) to dictate" } ?? "Key not changed")
         }
+    }
+
+    @objc private func chooseMicrophone(_ sender: NSMenuItem) {
+        Settings.microphone = sender.representedObject as? String
     }
 
     @objc private func toggleCleanup() { Settings.cleanup.toggle() }

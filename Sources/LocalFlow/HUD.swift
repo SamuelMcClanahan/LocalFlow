@@ -7,7 +7,7 @@ final class HUD {
 
     private let panel: NSPanel
     private let view = PillView()
-    private var hideTimer: Timer?
+    private var timer: Timer?
 
     init() {
         panel = NSPanel(
@@ -23,9 +23,31 @@ final class HUD {
     }
 
     func show(_ state: State, seconds: TimeInterval = 2.5) {
-        hideTimer?.invalidate()
-        guard state != .hidden else { return panel.orderOut(nil) }
+        timer?.invalidate()
         view.state = state
+        guard state != .hidden else { return panel.orderOut(nil) }
+        layout()
+        panel.orderFrontRegardless()
+        switch state {
+        case .message:
+            timer = after(seconds) { $0.panel.orderOut(nil) }
+        case .listening:
+            // Bluetooth microphones can take seconds to start; words said before then are lost.
+            timer = after(0.4) {
+                $0.view.isWaiting = !$0.view.hasAudio
+                $0.layout()
+            }
+        default: break
+        }
+    }
+
+    private func after(_ seconds: TimeInterval, _ act: @escaping @MainActor (HUD) -> Void) -> Timer {
+        Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { if let self { act(self) } }
+        }
+    }
+
+    private func layout() {
         let size = view.fittingPill
         let mouse = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { $0.frame.contains(mouse) } ?? NSScreen.main
@@ -34,15 +56,13 @@ final class HUD {
                 NSRect(x: area.midX - size.width / 2, y: area.minY + 24, width: size.width, height: size.height),
                 display: true)
         }
-        panel.orderFrontRegardless()
-        if case .message = state {
-            hideTimer = Timer.scheduledTimer(withTimeInterval: seconds, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.panel.orderOut(nil) }
-            }
-        }
     }
 
-    func level(_ value: Float) { view.push(CGFloat(value)) }
+    func level(_ value: Float) {
+        let wasWaiting = view.isWaiting
+        view.push(CGFloat(value))
+        if wasWaiting { layout() }
+    }
 }
 
 private final class PillView: NSView {
@@ -54,13 +74,18 @@ private final class PillView: NSView {
         didSet {
             if case .listening = state, case .listening = oldValue {} else {
                 levels = [CGFloat](repeating: 0, count: Self.bars)
+                hasAudio = false
+                isWaiting = false
             }
             needsDisplay = true
         }
     }
+    private(set) var hasAudio = false
+    var isWaiting = false { didSet { needsDisplay = true } }
 
     private var label: String {
-        switch state {
+        if isWaiting { return "Starting microphone…" }
+        return switch state {
         case .hidden, .listening(false): ""
         case .listening(true): "Tap to finish"
         case .working: "Transcribing…"
@@ -68,7 +93,8 @@ private final class PillView: NSView {
         }
     }
 
-    private var showsBars: Bool { if case .listening = state { true } else { false } }
+    private var isListening: Bool { if case .listening = state { true } else { false } }
+    private var showsBars: Bool { isListening && !isWaiting }
     private var barsWidth: CGFloat { showsBars ? CGFloat(Self.bars) * 5 : 0 }
     private var labelWidth: CGFloat { label.isEmpty ? 0 : ceil((label as NSString).size(withAttributes: [.font: font]).width) }
 
@@ -77,7 +103,9 @@ private final class PillView: NSView {
     }
 
     func push(_ level: CGFloat) {
-        guard showsBars else { return }
+        guard isListening else { return }
+        hasAudio = true
+        isWaiting = false
         levels.removeFirst()
         levels.append(level)
         needsDisplay = true

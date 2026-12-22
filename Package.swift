@@ -25,5 +25,6 @@ let package = Package(
         .executableTarget(name: "flow-cli", dependencies: ["FlowCore"], swiftSettings: v5),
         .executableTarget(name: "LocalFlow", dependencies: ["FlowCore"], swiftSettings: v5),
         .testTarget(name: "FlowCoreTests", dependencies: ["FlowCore"], swiftSettings: v5),
+        .testTarget(name: "LocalFlowTests", dependencies: ["LocalFlow"], swiftSettings: v5),
     ]
 )
