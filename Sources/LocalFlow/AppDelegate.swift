@@ -10,7 +10,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let dictation = Dictation()
     private var permissionTimer: Timer?
     private var isListening = false
+    private var download = Download.none
     private var shownState = ""
+
+    private enum Download: Equatable { case none, running(percent: Int), failed(String) }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let menu = NSMenu()
@@ -21,12 +24,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         dictation.onMicrophoneLost = { [weak self] in self?.keys.reset() }
         keys.onAction = { [weak self] in self?.dictation.perform($0) }
         keys.onEscape = { [weak self] in self?.dictation.cancelJobs() }
+        if ModelPackage.all.allSatisfy(\.isInstalled) { begin() } else { welcome() }
+    }
+
+    private func begin() {
         Task {
             await dictation.loadSpeech()
             _ = await AVCaptureDevice.requestAccess(for: .audio)
             startKeys()
         }
     }
+
+    // MARK: First run
+
+    private func welcome() {
+        let size = ModelDownloader.text(ModelDownloader().size)
+        let alert = NSAlert()
+        alert.messageText = "Set up LocalFlow"
+        alert.informativeText = """
+            LocalFlow needs to download its speech and cleanup models once (\(size), from Hugging Face). \
+            After that it works offline, and nothing you say leaves this Mac.
+
+            LocalFlow lives in the menu bar. When the download is done, macOS asks for two permissions: \
+            the microphone, and Accessibility to notice your dictation key and paste the text.
+            """
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Quit")
+        NSApp.activate()
+        if alert.runModal() == .alertFirstButtonReturn { fetchModels() } else { NSApp.terminate(nil) }
+    }
+
+    @objc private func fetchModels() {
+        download = .running(percent: 0)
+        updateIcon()
+        dictation.tell("Downloading. The LocalFlow menu shows the progress", seconds: 5)
+        Task {
+            // Keeps the Mac awake; a closed lid still pauses the download.
+            let activity = ProcessInfo.processInfo.beginActivity(
+                options: [.userInitiated, .idleSystemSleepDisabled], reason: "Downloading models")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            do {
+                try await ModelDownloader().run { fraction in
+                    Task { @MainActor in self.downloaded(fraction) }
+                }
+                download = .none
+                begin()
+            } catch {
+                NSLog("LocalFlow: download failed: \(error)")
+                download = .failed(error.localizedDescription)
+                dictation.tell("Download stopped. Try again from the LocalFlow menu", seconds: 6)
+            }
+            updateIcon()
+        }
+    }
+
+    private func downloaded(_ fraction: Double) {
+        let percent = Int(fraction * 100)
+        guard case .running(let shown) = download, percent > shown else { return }
+        download = .running(percent: percent)
+        // Keeps counting while the menu is open.
+        status.menu?.items.first { $0.tag == Self.progressTag }?.title = Self.progressTitle(percent)
+    }
+
+    private static let progressTag = 1
+    private static func progressTitle(_ percent: Int) -> String { "Downloading models… \(percent)%" }
 
     private var microphoneAllowed: Bool { AVCaptureDevice.authorizationStatus(for: .audio) == .authorized }
 
@@ -69,6 +130,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func updateIcon() {
         let (name, state) =
             if dictation.isRecording { ("mic.fill", "listening") }
+            else if case .running = download { ("arrow.down.circle", "downloading") }
+            else if case .failed = download { ("exclamationmark.triangle", "download stopped") }
             else if dictation.speechFailed { ("exclamationmark.triangle", "speech model failed to load") }
             else if !dictation.speechReady { ("hourglass", "loading") }
             else if microphoneAllowed && AXIsProcessTrusted() { ("waveform", "ready") }
@@ -85,6 +148,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         let microphone = microphoneAllowed
         let accessibility = AXIsProcessTrusted()
+        // Until the models are here, nothing else in the menu does anything.
+        switch download {
+        case .none: break
+        case .running(let percent):
+            let progress = info(Self.progressTitle(percent))
+            progress.tag = Self.progressTag
+            menu.addItem(progress)
+            return addQuit(to: menu)
+        case .failed(let reason):
+            menu.addItem(info(reason))
+            menu.addItem(item("Try Again", #selector(fetchModels)))
+            return addQuit(to: menu)
+        }
         if dictation.speechFailed {
             menu.addItem(info("Speech model failed to load"))
         } else if !dictation.speechReady {
@@ -136,7 +212,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let login = item("Open at Login", #selector(toggleLogin))
         login.state = SMAppService.mainApp.status == .enabled ? .on : .off
         menu.addItem(login)
+        menu.addItem(item("About LocalFlow", #selector(showAbout)))
         menu.addItem(withTitle: "Quit LocalFlow", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    }
+
+    private func addQuit(to menu: NSMenu) {
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit LocalFlow", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    }
+
+    /// Also shows Credits.html, which names the models and libraries as their licenses ask.
+    @objc private func showAbout() {
+        NSApp.activate()
+        NSApp.orderFrontStandardAboutPanel(nil)
     }
 
     private func microphoneMenu() -> NSMenu {
