@@ -11,7 +11,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 /bin/cp "$products/LocalFlow" "$app/Contents/MacOS/"
 /bin/cp -R "$products"/*.bundle "$app/Contents/Resources/"
 /bin/cp scripts/Info.plist "$app/Contents/"
-/bin/cp scripts/AppIcon.icns scripts/Credits.html LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
+# Liquid Glass on macOS 26 and later, and a flat AppIcon.icns for macOS 15.
+xcrun actool scripts/AppIcon.icon --compile "$app/Contents/Resources" --app-icon AppIcon \
+  --output-partial-info-plist .build/icon.plist --platform macosx --target-device mac \
+  --minimum-deployment-target 15.0 --errors --output-format human-readable-text >/dev/null
+/bin/cp scripts/Credits.html LICENSE THIRD_PARTY_NOTICES.md "$app/Contents/Resources/"
 # A certificate keeps the Accessibility permission across rebuilds. Without one ("-"), macOS
 # treats every build as a new app and the permission must be granted again.
 if [ -z "${SIGN_IDENTITY:-}" ]; then

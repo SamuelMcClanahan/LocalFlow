@@ -5,6 +5,7 @@ import Foundation
 // flow-cli <audio file>...      transcribe and clean, with timings
 // flow-cli --clean "text"...    cleanup only
 // flow-cli --mic <seconds>      record from the microphone LocalFlow would use, then transcribe and clean
+// Downloads the models first if they are missing. LOCALFLOW_SUPPORT=<folder> uses another data folder.
 func footprintMB() -> Int {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
@@ -56,6 +57,13 @@ let cleaner = Cleaner()
 let cleanOnly = arguments.first == "--clean"
 if cleanOnly { arguments.removeFirst() }
 let useMicrophone = arguments.first == "--mic"
+let downloader = ModelDownloader()
+if downloader.size > 0 {
+    print("downloading \(ModelDownloader.text(downloader.size))")
+    try await timed("download") {
+        try await downloader.run { print(String(format: "\r  %.0f%%", $0 * 100), terminator: "") }
+    }
+}
 print("start: \(footprintMB()) MB")
 let transcriber = Transcriber()
 if !cleanOnly { try await timed("load speech") { try await transcriber.load() } }

@@ -126,7 +126,12 @@ public final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unche
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         var hash = SHA256()
-        while let part = try handle.read(upToCount: 8 << 20), !part.isEmpty { hash.update(data: part) }
+        // The pool frees each part right away. Without it, the whole file stays in memory.
+        while try autoreleasepool(invoking: {
+            guard let part = try handle.read(upToCount: 8 << 20), !part.isEmpty else { return false }
+            hash.update(data: part)
+            return true
+        }) {}
         return hash.finalize().map { String(format: "%02x", $0) }.joined() == file.sha256
     }
 
