@@ -8,6 +8,8 @@ private final class FakeRecorder: AudioSource, @unchecked Sendable {
     private(set) var failures: [@Sendable () -> Void] = []
     var startError: Error?
     private(set) var stops = 0
+    /// What the microphone hears. Nil when it doesn't work.
+    var samples: [Float]?
 
     @MainActor func start(microphone chosen: String?, onFailure: @escaping @Sendable () -> Void) async throws {
         if let startError { throw startError }
@@ -15,7 +17,91 @@ private final class FakeRecorder: AudioSource, @unchecked Sendable {
     }
     func stop(tail: TimeInterval) async -> Recorder.Recording {
         stops += 1
+        if let samples { return Recorder.Recording(samples: samples, microphone: nil, failure: nil) }
         return Recorder.Recording(samples: [], microphone: nil, failure: Recorder.Failure.notWorking("Fake"))
+    }
+}
+
+@MainActor
+private final class FakeTools: EditingTools {
+    var command = "make it shorter"
+    var selected: String? = "a long text"
+    var answer: Result<String, Error> = .success("short")
+    var outcome = Inserter.Outcome.pasted
+    private(set) var asked: [String] = []
+    private(set) var replaced: [String] = []
+
+    func load() async throws {}
+    func transcribe(_ samples: [Float]) async throws -> String { command }
+    func selection() async -> Selection? { selected.map { Selection(text: $0) } }
+    func edit(_ text: String, command: String) async throws -> String {
+        asked.append("\(command): \(text)")
+        try await Task.sleep(for: .milliseconds(50))
+        return try answer.get()
+    }
+    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome {
+        replaced.append("\(selection.text) -> \(text)")
+        return outcome
+    }
+}
+
+@MainActor
+final class EditingFlowTests: XCTestCase {
+    private let recorder = FakeRecorder()
+    private let tools = FakeTools()
+    private lazy var dictation = Dictation(recorder: recorder, editing: tools)
+
+    override func setUp() async throws { recorder.samples = [0.1, 0.2] }
+
+    private func speak() async throws {
+        dictation.perform(.start, for: .editing)
+        dictation.perform(.finish, for: .editing)
+        try await Task.sleep(for: .milliseconds(300))
+    }
+
+    func testReplacesTheSelection() async throws {
+        try await speak()
+        XCTAssertEqual(tools.asked, ["make it shorter: a long text"])
+        XCTAssertEqual(tools.replaced, ["a long text -> short"])
+        XCTAssertEqual(dictation.recent, ["short"])
+    }
+
+    func testAFailedEditLeavesTheSelectionAlone() async throws {
+        tools.answer = .failure(Editor.Failure.noAnswer)
+        try await speak()
+        XCTAssertEqual(tools.asked.count, 1)
+        XCTAssertEqual(tools.replaced, [])
+        XCTAssertEqual(dictation.recent, [])
+    }
+
+    func testNothingToDo() async throws {
+        tools.answer = .success("a long text")
+        try await speak()
+        XCTAssertEqual(tools.replaced, [], "the same text is not pasted again")
+        tools.selected = nil
+        try await speak()
+        tools.selected = "a long text"
+        tools.command = ""
+        try await speak()
+        XCTAssertEqual(tools.asked.count, 1, "no selection or no words means nothing to ask the model")
+        XCTAssertEqual(tools.replaced, [])
+    }
+
+    func testABrokenMicrophoneLeavesTheSelectionAlone() async throws {
+        recorder.samples = nil
+        try await speak()
+        XCTAssertEqual(tools.asked, [])
+        XCTAssertEqual(tools.replaced, [])
+    }
+
+    func testEscapeStopsAnEdit() async throws {
+        dictation.perform(.start, for: .editing)
+        dictation.perform(.finish, for: .editing)
+        for _ in 0..<100 where tools.asked.isEmpty { try await Task.sleep(for: .milliseconds(5)) }
+        dictation.cancelJobs()
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(tools.asked.count, 1)
+        XCTAssertEqual(tools.replaced, [])
     }
 }
 

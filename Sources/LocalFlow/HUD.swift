@@ -3,7 +3,7 @@ import AppKit
 /// Small pill near the bottom of the screen. Never takes focus or clicks.
 @MainActor
 final class HUD {
-    enum State: Equatable { case hidden, listening(handsFree: Bool), working, message(String) }
+    enum State: Equatable { case hidden, listening(Purpose, handsFree: Bool), working(Purpose), message(String) }
 
     private let panel: NSPanel
     private let view = PillView()
@@ -86,9 +86,11 @@ private final class PillView: NSView {
     private var label: String {
         if isWaiting { return "Starting microphone…" }
         return switch state {
-        case .hidden, .listening(false): ""
-        case .listening(true): "Tap to finish"
-        case .working: "Transcribing…"
+        case .hidden, .listening(.dictation, false): ""
+        case .listening(.editing, false): "Say the change"
+        case .listening(_, true): "Tap to finish"
+        case .working(.dictation): "Transcribing…"
+        case .working(.editing): "Editing…"
         case .message(let text): text
         }
     }

@@ -10,7 +10,30 @@ protocol AudioSource: AnyObject, Sendable {
 
 extension Recorder: AudioSource {}
 
-/// Runs one dictation from key press to pasted text.
+/// What editing needs from the models and the app in front, so tests can run without them.
+@MainActor
+protocol EditingTools {
+    func load() async throws
+    func transcribe(_ samples: [Float]) async throws -> String
+    func selection() async -> Selection?
+    func edit(_ text: String, command: String) async throws -> String
+    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome
+}
+
+private struct RealTools: EditingTools {
+    let transcriber: Transcriber
+    private let editor = Editor()
+
+    init(_ transcriber: Transcriber) { self.transcriber = transcriber }
+
+    func load() async throws { try await editor.load() }
+    func transcribe(_ samples: [Float]) async throws -> String { try await transcriber.transcribe(samples) }
+    func selection() async -> Selection? { await Selection.read() }
+    func edit(_ text: String, command: String) async throws -> String { try await editor.edit(text, command: command) }
+    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome { Inserter.replace(selection, with: text) }
+}
+
+/// Runs one dictation from key press to pasted text, or one spoken edit of the selected text.
 @MainActor
 final class Dictation {
     private(set) var recent: [String] = []
@@ -25,7 +48,10 @@ final class Dictation {
     private let recorder: AudioSource
     private let transcriber = Transcriber()
     private let cleaner = Cleaner()
+    private let editing: EditingTools
     private var recording: Task<Void, Error>?
+    /// What the current recording, or else the last one, is for.
+    private var purpose = Purpose.dictation
     /// Identifies the current recording, so a late failure from an earlier one can't end it.
     private var recordingID = 0
     /// Finishes once the previous recording has handed over its audio and closed the microphone.
@@ -33,8 +59,9 @@ final class Dictation {
     private var jobs: [UUID: Task<Void, Never>] = [:]
     private var lastJob: Task<Void, Never>?
 
-    init(recorder: AudioSource = Recorder()) {
+    init(recorder: AudioSource = Recorder(), editing: EditingTools? = nil) {
         self.recorder = recorder
+        self.editing = editing ?? RealTools(transcriber)
         recorder.onLevel = { [weak self] level in
             Task { @MainActor in self?.hud.level(level) }
         }
@@ -56,10 +83,10 @@ final class Dictation {
         hud.show(.message(text), seconds: seconds)
     }
 
-    func perform(_ action: HotkeyMachine.Action) {
+    func perform(_ action: HotkeyMachine.Action, for purpose: Purpose = .dictation) {
         switch action {
-        case .start: start()
-        case .lock: if isRecording { hud.show(.listening(handsFree: true)) }
+        case .start: start(purpose)
+        case .lock: if isRecording { hud.show(.listening(purpose, handsFree: true)) }
         case .waitForSecondTap: break
         case .cancel: cancelRecording()
         case .finish: finish()
@@ -73,8 +100,9 @@ final class Dictation {
         if !isRecording { hud.show(.message("Cancelled")) }
     }
 
-    private func start() {
-        hud.show(.listening(handsFree: false))
+    private func start(_ purpose: Purpose) {
+        self.purpose = purpose
+        hud.show(.listening(purpose, handsFree: false))
         recordingID += 1
         let id = recordingID
         let opening = Task { [weak self, recorder, microphoneClosed] in
@@ -88,7 +116,10 @@ final class Dictation {
             do { try await opening.value } catch { self?.startFailed(opening, error) }
         }
         // Loads while the user is still talking.
-        if Settings.cleanup { Task { try? await cleaner.load() } }
+        switch purpose {
+        case .dictation: if Settings.cleanup { Task { try? await cleaner.load() } }
+        case .editing: Task { try? await editing.load() }
+        }
         onChange?()
     }
 
@@ -113,7 +144,7 @@ final class Dictation {
     private func cancelRecording() {
         guard let opening = recording else { return }
         recording = nil
-        hud.show(jobs.isEmpty ? .hidden : .working)
+        hud.show(jobs.isEmpty ? .hidden : .working(purpose))
         microphoneClosed = Task { [recorder] in
             _ = try? await opening.value
             _ = await recorder.stop(tail: 0)
@@ -124,7 +155,7 @@ final class Dictation {
     private func finish() {
         guard let opening = recording else { return }
         recording = nil
-        hud.show(.working)
+        hud.show(.working(purpose))
         onChange?()
         let app = NSWorkspace.shared.frontmostApplication
         let style = Settings.style(in: app?.bundleIdentifier)
@@ -134,7 +165,10 @@ final class Dictation {
             return await recorder.stop(tail: 0.15)
         }
         microphoneClosed = Task { _ = try? await audio.value }
-        enqueue { [weak self] in await self?.process(audio, app: app, style: style) }
+        switch purpose {
+        case .dictation: enqueue { [weak self] in await self?.process(audio, app: app, style: style) }
+        case .editing: enqueue { [weak self] in await self?.edit(audio) }
+        }
     }
 
     private func process(
@@ -147,8 +181,7 @@ final class Dictation {
             guard !raw.isEmpty else { return report("Didn't hear anything") }
             let text = try await cleaner.write(raw, style: style, cleanup: Settings.cleanup, appName: app?.localizedName)
             try Task.checkCancellation()
-            recent = Array(([text] + recent).prefix(10))
-            onChange?()
+            remember(text)
             switch Inserter.insert(text) {
             case .pasted:
                 if let failure = recorded.failure {
@@ -161,6 +194,34 @@ final class Dictation {
             NSLog("LocalFlow: dictation failed: \(error)")
             report(error.localizedDescription, seconds: 5)
         }
+    }
+
+    /// Changes the selected text as spoken. Whatever goes wrong, the text stays as it was.
+    private func edit(_ audio: Task<Recorder.Recording, Error>) async {
+        do {
+            let selection = await editing.selection()
+            let command = try await editing.transcribe(audio.value.heard())
+            try Task.checkCancellation()
+            guard let selection else { return report("Select some text first") }
+            guard !command.isEmpty else { return report("Didn't hear anything") }
+            let text = try await editing.edit(selection.text, command: command)
+            try Task.checkCancellation()
+            guard text != selection.text else { return report("Nothing to change") }
+            remember(text)
+            switch editing.replace(selection, with: text) {
+            case .pasted: if !isRecording { hud.show(.hidden) }
+            case .copiedOnly: report("The selection changed. Press ⌘V to paste the edit", seconds: 5)
+            }
+        } catch is CancellationError {
+        } catch {
+            NSLog("LocalFlow: edit failed: \(error)")
+            report(error.localizedDescription, seconds: 5)
+        }
+    }
+
+    private func remember(_ text: String) {
+        recent = Array(([text] + recent).prefix(10))
+        onChange?()
     }
 
     private func report(_ text: String, seconds: TimeInterval = 2.5) {

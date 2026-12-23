@@ -1,15 +1,17 @@
 import AppKit
 import FlowCore
 
-/// Watches the dictation key in every app. Needs Accessibility permission.
+/// Watches the dictation key and the editing key in every app. Needs Accessibility permission.
 @MainActor
 final class KeyMonitor {
-    var onAction: ((HotkeyMachine.Action) -> Void)?
+    var onAction: ((HotkeyMachine.Action, Purpose) -> Void)?
     var onEscape: (() -> Void)?
 
     private var machine = HotkeyMachine()
     private var monitor: Any?
-    private var isDown = false
+    /// Which key the machine is following. The other key does nothing until this one is done.
+    private var active = Purpose.dictation
+    private var down: Set<UInt16> = []
     private var tapTimer: Timer?
     private var onCapture: ((DictationKey?) -> Void)?
     private var captureTimer: Timer?
@@ -34,7 +36,7 @@ final class KeyMonitor {
     func reset() {
         tapTimer?.invalidate()
         machine.reset()
-        isDown = false
+        down = []
     }
 
     /// Reports the next usable key pressed, or nil after Escape or the timeout.
@@ -52,7 +54,7 @@ final class KeyMonitor {
         let done = onCapture
         onCapture = nil
         // The key is still held, so its release must not count as a press.
-        isDown = key != nil
+        down = key.map { [$0.keyCode] } ?? []
         done?(key)
     }
 
@@ -68,20 +70,33 @@ final class KeyMonitor {
     }
 
     func receive(_ event: NSEvent) {
-        if onCapture != nil { return capture(event) }
-        let key = Settings.key
         switch event.type {
         case .leftMouseDown, .rightMouseDown:
-            if key.clickCancels { send(.otherKey, event.timestamp) }
+            if onCapture == nil, Settings.key(for: active)?.clickCancels == true { send(.otherKey, event.timestamp) }
+            return
+        case .keyDown, .keyUp:
+            // The ⌘C or ⌘V of an earlier job must not cancel what is being said now.
+            if Shortcut.isOurs(event) { return }
+        default: break
+        }
+        if onCapture != nil { return capture(event) }
+        let purpose: Purpose? =
+            switch event.keyCode {
+            case Settings.key.keyCode: .dictation
+            case Settings.editingKey?.keyCode: .editing
+            default: nil
+            }
+        let key = purpose.flatMap(Settings.key(for:))
+        switch event.type {
         case .flagsChanged:
-            guard key.isModifier, event.keyCode == key.keyCode else { return }
-            change(to: key.isDown(flags: event.modifierFlags.rawValue), event.timestamp)
+            guard let purpose, let key, key.isModifier else { return }
+            change(purpose, key, to: key.isDown(flags: event.modifierFlags.rawValue), event.timestamp)
         case .keyDown where event.keyCode == 53:
             // Escape ends the recording first; only then does it reach earlier dictations.
             if !send(.escape, event.timestamp) { onEscape?() }
         case .keyDown, .keyUp:
-            if !key.isModifier, event.keyCode == key.keyCode {
-                change(to: event.type == .keyDown, event.timestamp)
+            if let purpose, let key, !key.isModifier {
+                change(purpose, key, to: event.type == .keyDown, event.timestamp)
             } else if event.type == .keyDown {
                 send(.otherKey, event.timestamp)
             }
@@ -90,10 +105,11 @@ final class KeyMonitor {
         }
     }
 
-    private func change(to down: Bool, _ time: TimeInterval) {
-        guard down != isDown else { return }
-        isDown = down
-        send(down ? .keyDown : .keyUp, time)
+    private func change(_ purpose: Purpose, _ key: DictationKey, to isDown: Bool, _ time: TimeInterval) {
+        guard isDown != down.contains(key.keyCode) else { return }
+        if isDown { down.insert(key.keyCode) } else { down.remove(key.keyCode) }
+        if isDown, machine.isIdle { active = purpose }
+        if purpose == active { send(isDown ? .keyDown : .keyUp, time) }
     }
 
     @discardableResult
@@ -105,7 +121,7 @@ final class KeyMonitor {
                 MainActor.assumeIsolated { _ = self?.send(.tapExpired, 0) }
             }
         }
-        onAction?(action)
+        onAction?(action, active)
         return true
     }
 }

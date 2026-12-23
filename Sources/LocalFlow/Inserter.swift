@@ -1,75 +1,34 @@
 import AppKit
 import Carbon.HIToolbox
 
-/// Puts text at the cursor of the frontmost app by pasting, then restores the clipboard.
+/// Puts text into the frontmost app by pasting, then restores the clipboard.
 @MainActor
 enum Inserter {
     enum Outcome { case pasted, copiedOnly }
 
-    static func insert(_ text: String) -> Outcome {
-        let board = NSPasteboard.general
-        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
-            board.clearContents()
-            board.setString(text, forType: .string)
-            return .copiedOnly
-        }
-        let saved = (board.pasteboardItems ?? []).map { item in
-            item.types.compactMap { type in item.data(forType: type).map { (type, $0) } }
-        }
-        let item = NSPasteboardItem()
-        item.setString(needsLeadingSpace() ? " " + text : text, forType: .string)
-        // Asks clipboard managers not to record the dictation.
-        item.setData(Data(), forType: .init("org.nspasteboard.TransientType"))
-        board.clearContents()
-        board.writeObjects([item])
-        let ours = board.changeCount
-        pressPaste()
+    /// Pastes at the cursor.
+    static func insert(_ text: String) -> Outcome { paste(needsLeadingSpace ? " " + text : text) }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
-            // Leave the clipboard alone if something else was copied meanwhile.
-            guard board.changeCount == ours else { return }
-            board.clearContents()
-            board.writeObjects(saved.map { contents in
-                let item = NSPasteboardItem()
-                for (type, data) in contents { item.setData(data, forType: type) }
-                return item
-            })
-        }
+    /// Pastes over the selection, unless it is gone. Then the text would land in the wrong place.
+    static func replace(_ selection: Selection, with text: String) -> Outcome {
+        selection.isStillThere ? paste(text) : copy(text)
+    }
+
+    private static func paste(_ text: String) -> Outcome {
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return copy(text) }
+        Clipboard.general.lend(text) { Shortcut.paste.press() }
         return .pasted
     }
 
-    private static func pressPaste() {
-        let source = CGEventSource(stateID: .privateState)
-        for down in [true, false] {
-            let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: down)
-            event?.flags = .maskCommand
-            event?.post(tap: .cghidEventTap)
-        }
+    private static func copy(_ text: String) -> Outcome {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        return .copiedOnly
     }
 
     /// True when the cursor sits directly after a sentence or word, so dictations don't run together.
-    private static func needsLeadingSpace() -> Bool {
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, 0.2)
-        var focused: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(system, kAXFocusedUIElementAttribute as CFString, &focused) == .success,
-            let focused, CFGetTypeID(focused) == AXUIElementGetTypeID()
-        else { return false }
-        let element = focused as! AXUIElement
-        AXUIElementSetMessagingTimeout(element, 0.2)
-        var selection: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &selection) == .success,
-            let selection, CFGetTypeID(selection) == AXValueGetTypeID()
-        else { return false }
-        var range = CFRange()
-        guard AXValueGetValue(selection as! AXValue, .cfRange, &range), range.location > 0 else { return false }
-        var previous = CFRange(location: range.location - 1, length: 1)
-        var text: CFTypeRef?
-        guard let parameter = AXValueCreate(.cfRange, &previous),
-            AXUIElementCopyParameterizedAttributeValue(
-                element, kAXStringForRangeParameterizedAttribute as CFString, parameter, &text) == .success,
-            let character = (text as? String)?.last
-        else { return false }
+    private static var needsLeadingSpace: Bool {
+        guard let character = FocusedText()?.characterBeforeCursor else { return false }
         return character.isLetter || character.isNumber || ".,!?;:)".contains(character)
     }
 }

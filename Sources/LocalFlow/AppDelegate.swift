@@ -11,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var permissionTimer: Timer?
     private var isListening = false
     private var download = Download.none
+    /// The model for Command Mode, which has its own download.
+    private var editingDownload = Download.none
     private var shownState = ""
 
     private enum Download: Equatable { case none, running(percent: Int), failed(String) }
@@ -22,9 +24,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         dictation.onChange = { [weak self] in self?.updateIcon() }
         dictation.onMicrophoneLost = { [weak self] in self?.keys.reset() }
-        keys.onAction = { [weak self] in self?.dictation.perform($0) }
+        keys.onAction = { [weak self] in self?.perform($0, for: $1) }
         keys.onEscape = { [weak self] in self?.dictation.cancelJobs() }
-        if ModelPackage.all.allSatisfy(\.isInstalled) { begin() } else { welcome() }
+        if ModelPackage.required.allSatisfy(\.isInstalled) { begin() } else { welcome() }
     }
 
     private func begin() {
@@ -35,7 +37,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    // MARK: First run
+    private func perform(_ action: HotkeyMachine.Action, for purpose: Purpose) {
+        if purpose == .editing, action == .start, !ModelPackage.editing.isInstalled {
+            keys.reset()
+            return dictation.tell("The editing model isn't here yet. See the LocalFlow menu", seconds: 4)
+        }
+        dictation.perform(action, for: purpose)
+    }
+
+    // MARK: Models
 
     private func welcome() {
         let size = ModelDownloader.text(ModelDownloader().size)
@@ -55,7 +65,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func fetchModels() {
-        download = .running(percent: 0)
+        fetch(ModelPackage.required, \.download) { [weak self] in self?.begin() }
+    }
+
+    @objc private func fetchEditingModel() {
+        fetch([.editing], \.editingDownload) { [weak self] in
+            guard let key = Settings.editingKey else { return }
+            self?.dictation.tell("Ready. Select text and hold \(key.title) to change it", seconds: 5)
+        }
+    }
+
+    private func fetch(
+        _ packages: [ModelPackage], _ state: ReferenceWritableKeyPath<AppDelegate, Download>, done: @escaping () -> Void
+    ) {
+        self[keyPath: state] = .running(percent: 0)
         updateIcon()
         dictation.tell("Downloading. The LocalFlow menu shows the progress", seconds: 5)
         Task {
@@ -64,24 +87,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 options: [.userInitiated, .idleSystemSleepDisabled], reason: "Downloading models")
             defer { ProcessInfo.processInfo.endActivity(activity) }
             do {
-                try await ModelDownloader().run { fraction in
-                    Task { @MainActor in self.downloaded(fraction) }
+                try await ModelDownloader(packages).run { fraction in
+                    Task { @MainActor in self.downloaded(fraction, state) }
                 }
-                download = .none
-                begin()
+                self[keyPath: state] = .none
+                done()
             } catch {
                 NSLog("LocalFlow: download failed: \(error)")
-                download = .failed(error.localizedDescription)
+                self[keyPath: state] = .failed(error.localizedDescription)
                 dictation.tell("Download stopped. Try again from the LocalFlow menu", seconds: 6)
             }
             updateIcon()
         }
     }
 
-    private func downloaded(_ fraction: Double) {
+    private func downloaded(_ fraction: Double, _ state: ReferenceWritableKeyPath<AppDelegate, Download>) {
         let percent = Int(fraction * 100)
-        guard case .running(let shown) = download, percent > shown else { return }
-        download = .running(percent: percent)
+        guard case .running(let shown) = self[keyPath: state], percent > shown else { return }
+        self[keyPath: state] = .running(percent: percent)
         // Keeps counting while the menu is open.
         status.menu?.items.first { $0.tag == Self.progressTag }?.title = Self.progressTitle(percent)
     }
@@ -148,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateIcon()
         let microphone = microphoneAllowed
         let accessibility = AXIsProcessTrusted()
-        // Until the models are here, nothing else in the menu does anything.
+        // Until the models for dictation are here, nothing else in the menu does anything.
         switch download {
         case .none: break
         case .running(let percent):
@@ -169,6 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             menu.addItem(info("Hold \(Settings.key.title) to dictate"))
             menu.addItem(info("Double-tap for hands-free, Esc to cancel"))
         }
+        addEditing(to: menu)
         if !microphone { menu.addItem(item("Allow Microphone…", #selector(openMicrophone))) }
         if !accessibility {
             menu.addItem(item("Allow Accessibility…", #selector(openAccessibility)))
@@ -178,18 +202,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(.separator())
 
         let keyMenu = NSMenu()
-        let current = Settings.key
-        for key in DictationKey.common + (DictationKey.common.contains(current) ? [] : [current]) {
-            let entry = item(key.title, #selector(chooseKey))
-            entry.representedObject = key.keyCode
-            entry.state = key == current ? .on : .off
-            keyMenu.addItem(entry)
-        }
+        addKeys(to: keyMenu, current: Settings.key, other: Settings.editingKey, #selector(chooseKey))
         if accessibility {
             keyMenu.addItem(.separator())
             keyMenu.addItem(item("Press a Key…", #selector(captureKey)))
         }
         menu.addItem(submenu("Dictation Key", keyMenu))
+
+        let editingMenu = NSMenu()
+        let off = item("Off", #selector(chooseEditingKey))
+        off.state = Settings.editingKey == nil ? .on : .off
+        editingMenu.addItem(off)
+        editingMenu.addItem(.separator())
+        addKeys(to: editingMenu, current: Settings.editingKey, other: Settings.key, #selector(chooseEditingKey))
+        if accessibility {
+            editingMenu.addItem(.separator())
+            editingMenu.addItem(item("Press a Key…", #selector(captureEditingKey)))
+        }
+        menu.addItem(submenu("Editing Key", editingMenu))
 
         menu.addItem(submenu("Microphone", microphoneMenu()))
 
@@ -216,6 +246,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(login)
         menu.addItem(item("About LocalFlow", #selector(showAbout)))
         menu.addItem(withTitle: "Quit LocalFlow", action: #selector(NSApplication.terminate), keyEquivalent: "q")
+    }
+
+    /// How to edit, or what its download is doing.
+    private func addEditing(to menu: NSMenu) {
+        guard let key = Settings.editingKey else { return }
+        switch editingDownload {
+        case .running(let percent):
+            let progress = info(Self.progressTitle(percent))
+            progress.tag = Self.progressTag
+            menu.addItem(progress)
+        case .failed(let reason):
+            menu.addItem(info(reason))
+            menu.addItem(item("Try Again", #selector(fetchEditingModel)))
+        case .none:
+            if ModelPackage.editing.isInstalled {
+                menu.addItem(info("Select text and hold \(key.title) to change it"))
+            } else {
+                menu.addItem(item("Download Editing Model (\(editingSize))", #selector(fetchEditingModel)))
+            }
+        }
+    }
+
+    private var editingSize: String { ModelDownloader.text(ModelDownloader([.editing]).size) }
+
+    /// Leaves out the key that is taken by the other use.
+    private func addKeys(to menu: NSMenu, current: DictationKey?, other: DictationKey?, _ action: Selector) {
+        let extra = current.map { DictationKey.common.contains($0) ? [] : [$0] } ?? []
+        for key in DictationKey.common + extra where key != other {
+            let entry = item(key.title, action)
+            entry.representedObject = key.keyCode
+            entry.state = key == current ? .on : .off
+            menu.addItem(entry)
+        }
     }
 
     private func addQuit(to menu: NSMenu) {
@@ -310,12 +373,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func captureKey() {
-        dictation.perform(.cancel)
-        dictation.tell("Press the key to dictate with (Esc cancels)", seconds: 10)
-        keys.captureKey { [weak self] key in
-            if let key { Settings.key = key }
-            self?.dictation.tell(key.map { "Hold \($0.title) to dictate" } ?? "Key not changed")
+        capture("Press the key to dictate with (Esc cancels)", other: Settings.editingKey) { [weak self] key in
+            Settings.key = key
+            self?.dictation.tell("Hold \(key.title) to dictate")
         }
+    }
+
+    @objc private func chooseEditingKey(_ sender: NSMenuItem) {
+        dictation.perform(.cancel)
+        useForEditing((sender.representedObject as? UInt16).flatMap(DictationKey.init))
+        keys.reset()
+    }
+
+    @objc private func captureEditingKey() {
+        capture("Press the key to edit with (Esc cancels)", other: Settings.key) { [weak self] key in
+            // Lets the key press finish first, because asking to download waits for an answer.
+            DispatchQueue.main.async { self?.useForEditing(key) }
+        }
+    }
+
+    private func capture(_ prompt: String, other: DictationKey?, _ use: @escaping (DictationKey) -> Void) {
+        dictation.perform(.cancel)
+        dictation.tell(prompt, seconds: 10)
+        keys.captureKey { [weak self] key in
+            guard let key else { self?.dictation.tell("Key not changed"); return }
+            if key == other { self?.dictation.tell("\(key.title) is already in use. Key not changed", seconds: 4) } else { use(key) }
+        }
+    }
+
+    /// Turns Command Mode on or off. The first time, it asks to download the model.
+    private func useForEditing(_ key: DictationKey?) {
+        if let key {
+            if ModelPackage.editing.isInstalled {
+                dictation.tell("Select text and hold \(key.title) to change it", seconds: 4)
+            } else if case .running = editingDownload {
+            } else {
+                guard agreesToDownloadEditing(key) else { return }
+                fetchEditingModel()
+            }
+        }
+        Settings.editingKey = key
+    }
+
+    private func agreesToDownloadEditing(_ key: DictationKey) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Edit text with your voice"
+        alert.informativeText = """
+            Select text in any app, hold \(key.title), and say what to change, such as "make this shorter" \
+            or "turn this into a list".
+
+            This needs one more model (\(editingSize), from Hugging Face). It runs on this Mac, so your text \
+            never leaves it. It uses about 2.2 GB of memory while you edit, and none after 2 idle minutes.
+            """
+        alert.addButton(withTitle: "Download")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     @objc private func chooseMicrophone(_ sender: NSMenuItem) {

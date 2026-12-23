@@ -33,9 +33,9 @@ public final class ModelDownloader: NSObject, URLSessionDownloadDelegate, @unche
     private var landing: URL?
     private var onBytes: ((Int64) -> Void)?
 
-    public convenience override init() { self.init(ModelPackage.all) }
+    public convenience override init() { self.init(ModelPackage.required) }
 
-    init(_ packages: [ModelPackage], retryDelay: Duration = .seconds(3)) {
+    public init(_ packages: [ModelPackage], retryDelay: Duration = .seconds(3)) {
         self.packages = packages.filter { !$0.isInstalled }
         self.retryDelay = retryDelay
     }

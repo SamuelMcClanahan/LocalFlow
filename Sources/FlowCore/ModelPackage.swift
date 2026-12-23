@@ -32,7 +32,8 @@ public struct ModelPackage: Sendable {
         URL(string: "https://huggingface.co/\(repository)/resolve/\(revision)")!
     }
 
-    public static let all = [speech, cleanup]
+    /// What dictation needs. Downloaded when LocalFlow first starts.
+    public static let required = [speech, cleanup]
 
     /// Fluid Speech Pro by FluidVoice, CC BY 4.0.
     static let speech = ModelPackage(
@@ -79,5 +80,20 @@ public struct ModelPackage: Sendable {
             .init("model.safetensors.index.json", 48244, "da53ed4abc2fe881f790e190725fb24d9893973f8a9ea846b4dde53ba57f1c16"),
             .init("tokenizer.json", 19_989_339, "a5cd9732badce41de57e6efce8302930ded1c1188c5f81feb2bd6c24c4a1941f"),
             .init("tokenizer_config.json", 1466, "f6fdf337c2c5f4ed8190168a772c83f5c9364d225abae63223fde372e3cfb71f"),
+        ])
+
+    /// IBM's Granite 4.1 3B, converted to 4-bit MLX by mlx-community, Apache 2.0. Only for Command Mode,
+    /// so it is downloaded when that is first turned on.
+    public static let editing = ModelPackage(
+        source: huggingFace("mlx-community/granite-4.1-3b-4bit", revision: "b1b476b5a17c46b7d6cd663b4a8ed44b66720aef"),
+        folder: Paths.editingModel,
+        files: [
+            .init("chat_template.jinja", 6099, "fed2756d2d24e127b951dcf139d0b03ab7db8ef23a456128ebc9c2db4901d476"),
+            .init("config.json", 1067, "4e7692aa044e9faefc7ef89a09844f4db1d038e08ee9862eaf34cae209c0651f"),
+            .init("generation_config.json", 147, "9117fb03fed79dbb459373edeef9a3eec966bce52a1842e03a6716e83117f0d1"),
+            .init("model.safetensors", 2_127_162_429, "cff9d052cc3c68ea66b3d364788eb96fca2be82868d9ad92bd968e73b125194d"),
+            .init("model.safetensors.index.json", 65320, "7e986d9c490d1ae27e1acbc2d3227ed90c5e5d38872813fd7a8591f073b30165"),
+            .init("tokenizer.json", 7_153_434, "24665f2815ee47aba521e4710bfc52f8ca045a552ec3f60925cce5e0edecb657"),
+            .init("tokenizer_config.json", 418, "fb2f8b5d9980cc7c2e4aa3361b34d3f43c6ff94f675276ac2e32fb2e9b751594"),
         ])
 }

@@ -41,4 +41,6 @@ public struct HotkeyMachine {
     }
 
     public mutating func reset() { state = .idle }
+
+    public var isIdle: Bool { if case .idle = state { true } else { false } }
 }

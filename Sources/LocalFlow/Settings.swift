@@ -1,6 +1,9 @@
 import FlowCore
 import Foundation
 
+/// What the words spoken while holding a key are for.
+enum Purpose { case dictation, editing }
+
 enum Settings {
     private static let defaults = UserDefaults.standard
 
@@ -11,6 +14,14 @@ enum Settings {
         }
         set { defaults.set(Int(newValue.keyCode), forKey: "keyCode") }
     }
+
+    /// The key for Command Mode, or nil while that is off.
+    static var editingKey: DictationKey? {
+        get { (defaults.object(forKey: "editingKeyCode") as? Int).flatMap { UInt16(exactly: $0) }.flatMap(DictationKey.init) }
+        set { defaults.set(newValue.map { Int($0.keyCode) }, forKey: "editingKeyCode") }
+    }
+
+    static func key(for purpose: Purpose) -> DictationKey? { purpose == .dictation ? key : editingKey }
 
     /// The chosen microphone's ID, or nil to pick one automatically.
     static var microphone: String? {

@@ -2,7 +2,8 @@
 
 ## Models
 
-LocalFlow downloads these when it first starts. They are not part of the app.
+LocalFlow downloads the first two when it first starts, and the third when editing is first turned on.
+They are not part of the app.
 
 - **Speech:** [Fluid Speech Pro by FluidVoice](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml),
   licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Built on NVIDIA Parakeet
@@ -10,6 +11,9 @@ LocalFlow downloads these when it first starts. They are not part of the app.
 - **Cleanup:** [Qwen3.5 0.8B Muesli Cleanup v15](https://huggingface.co/Muesli-HQ/qwen35-0.8b-muesli-cleanup-v15-mlx-8bit)
   by Muesli, licensed under [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). Fine-tuned from
   Alibaba Cloud's Qwen3.5 0.8B. Used unchanged.
+- **Editing:** [Granite 4.1 3B, 4-bit](https://huggingface.co/mlx-community/granite-4.1-3b-4bit), licensed under
+  [Apache 2.0](https://www.apache.org/licenses/LICENSE-2.0). Converted by mlx-community from IBM's
+  [Granite 4.1 3B](https://huggingface.co/ibm-granite/granite-4.1-3b). Used unchanged.
 
 ## Libraries
 

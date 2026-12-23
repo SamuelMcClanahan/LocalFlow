@@ -8,5 +8,6 @@ public enum Paths {
         .appendingPathComponent("LocalFlow", isDirectory: true)
     public static let speechModel = support.appendingPathComponent("Models/fluid-speech-pro", isDirectory: true)
     public static let cleanupModel = support.appendingPathComponent("Models/cleanup", isDirectory: true)
+    public static let editingModel = support.appendingPathComponent("Models/editing", isDirectory: true)
     public static let dictionary = support.appendingPathComponent("dictionary.txt")
 }
