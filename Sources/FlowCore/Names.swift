@@ -1,7 +1,7 @@
 import Foundation
 
 /// Finds listed names in a transcript, even when speech recognition wrote other words for them.
-public struct Names: Sendable {
+nonisolated public struct Names: Sendable {
     /// Often misheard, and never ordinary words when written this way.
     static let common = [
         "ChatGPT", "OpenAI", "Codex", "Claude", "Claude Code", "Anthropic", "DeepSeek", "Gemini", "Qwen", "Mistral",

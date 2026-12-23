@@ -19,6 +19,7 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(casual.apply(to: "It costs $1,200 in the US, OK?"), "it costs $1,200 in the US ok?")
         XCTAssertEqual(casual.apply(to: "Meet me at 5 p.m."), "meet me at 5 p.m.")
         XCTAssertEqual(casual.apply(to: "Well..."), "well...")
+        XCTAssertEqual(casual.apply(to: "So, count 1, 2, 3."), "so count 1, 2, 3")
         XCTAssertEqual(casual.apply(to: "- Fix the PRs.\n- Update v2.0."), "- fix the PRs\n- update v2.0")
         XCTAssertEqual(casual.apply(to: "That's Émile's idea, right?"), "that's émile's idea right?")
     }
