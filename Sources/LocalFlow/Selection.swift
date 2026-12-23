@@ -13,16 +13,33 @@ struct Selection {
         guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return nil }
         let app = NSWorkspace.shared.frontmostApplication?.processIdentifier
         if let text = FocusedText()?.selected { return Selection(text: text, app: app, isReadable: true) }
-        // Many browsers and editors don't report their selection, but all of them can copy it.
-        guard let text = await Clipboard.general.catchText({ Shortcut.copy.press() }) else { return nil }
+        guard let text = await copied() else { return nil }
         return Selection(text: text, app: app)
+    }
+
+    /// Many browsers and editors don't report their selection, but all of them can copy it.
+    @MainActor
+    private static func copied() async -> String? {
+        await Clipboard.general.catchText { Shortcut.copy.press() }
     }
 
     /// False when pasting would no longer replace this text.
     @MainActor
-    var isStillThere: Bool {
-        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == app else { return false }
-        return !isReadable || FocusedText()?.selected == text
+    func isStillThere() async -> Bool {
+        await isStillThere(
+            in: { NSWorkspace.shared.frontmostApplication?.processIdentifier },
+            readable: { FocusedText()?.selected }, copied: Self.copied)
+    }
+
+    /// Asks the same way the text was first read, because an app can answer the two differently.
+    @MainActor
+    func isStillThere(
+        in front: () -> pid_t?, readable: () -> String?, copied: () async -> String?
+    ) async -> Bool {
+        guard front() == app else { return false }
+        if isReadable { return readable() == text }
+        // Copying takes a moment, in which the user can switch to another app.
+        return await copied() == text && front() == app
     }
 }
 

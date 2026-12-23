@@ -8,7 +8,7 @@ public actor Editor {
 
         public var errorDescription: String? {
             switch self {
-            case .tooLong: "Select less text, up to \(EditPolicy.maxWords) words"
+            case .tooLong: "Select less text, up to \(EditPolicy.maxWords) words or \(EditPolicy.maxCharacters.formatted()) characters"
             case .noAnswer: "That edit didn't work. Your text is unchanged"
             }
         }
@@ -30,7 +30,7 @@ public actor Editor {
 
     /// The edited text. Throws whenever the model's answer can't be used, so the original stays.
     public func edit(_ text: String, command: String) async throws -> String {
-        guard EditPolicy.wordCount(text) <= EditPolicy.maxWords else { throw Failure.tooLong }
+        guard EditPolicy.fits(text) else { throw Failure.tooLong }
         let command = Names(PersonalDictionary.load().names).spell(command)
         let output = try await model.answer(
             EditPolicy.prompt(text: text, command: command),

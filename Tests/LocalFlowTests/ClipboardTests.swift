@@ -46,6 +46,29 @@ final class ClipboardTests: XCTestCase {
         XCTAssertEqual(board.changeCount, count, "an untouched clipboard stays untouched")
     }
 
+    func testAWholeLineFromACodeEditorIsNotASelection() async {
+        for (isEmpty, expected) in [(true, nil), (false, "let a = 1")] {
+            let caught = await clipboard.catchText {
+                put("let a = 1")
+                let data = "\u{1}vscode-editor-data{\"version\":1,\"isFromEmptySelection\":\(isEmpty),\"mode\":\"swift\"}"
+                board.setData(data.data(using: .utf16LittleEndian)!, forType: .init("org.chromium.web-custom-data"))
+            }
+            XCTAssertEqual(caught, expected)
+            XCTAssertEqual(text, "mine")
+        }
+    }
+
+    func testEscapeDoesNotLeaveTheCopyBehind() async {
+        let copying = Task {
+            await clipboard.catchText {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { self.put("selected") }
+            }
+        }
+        copying.cancel()
+        _ = await copying.value
+        XCTAssertEqual(text, "mine")
+    }
+
     func testCopyRightAfterAPasteStillRestoresTheUsersClipboard() async throws {
         clipboard.lend("dictated", for: 0.1) {}
         let caught = await clipboard.catchText { put("selected") }
@@ -56,5 +79,43 @@ final class ClipboardTests: XCTestCase {
         XCTAssertNil(nothing, "our own text is not a selection")
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(text, "mine")
+    }
+}
+
+/// Before pasting over a selection, LocalFlow checks that it is still the same one.
+@MainActor
+final class SelectionTests: XCTestCase {
+    private func isStillThere(
+        isReadable: Bool, front: [pid_t] = [7], readable: String? = nil, copied: String? = nil
+    ) async -> Bool {
+        var front = front
+        return await Selection(text: "old", app: 7, isReadable: isReadable).isStillThere(
+            in: { front.count > 1 ? front.removeFirst() : front.first },
+            readable: { readable }, copied: { copied })
+    }
+
+    func testAppsThatReportTheirSelection() async {
+        let same = await isStillThere(isReadable: true, readable: "old")
+        XCTAssertTrue(same)
+        let other = await isStillThere(isReadable: true, readable: "other", copied: "old")
+        XCTAssertFalse(other)
+        let none = await isStillThere(isReadable: true)
+        XCTAssertFalse(none)
+    }
+
+    func testAppsThatOnlyCopy() async {
+        let same = await isStillThere(isReadable: false, copied: "old")
+        XCTAssertTrue(same)
+        let other = await isStillThere(isReadable: false, copied: "other")
+        XCTAssertFalse(other, "something else is selected now")
+        let none = await isStillThere(isReadable: false)
+        XCTAssertFalse(none, "the cursor moved and nothing is selected")
+    }
+
+    func testAnotherAppInFront() async {
+        let before = await isStillThere(isReadable: false, front: [8], copied: "old")
+        XCTAssertFalse(before)
+        let during = await isStillThere(isReadable: false, front: [7, 8], copied: "old")
+        XCTAssertFalse(during, "the user switched while the selection was being copied")
     }
 }

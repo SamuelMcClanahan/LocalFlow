@@ -27,11 +27,13 @@ There is also a [LocalFlow keyboard for iPhone](https://github.com/SamuelMcClana
 
 This is off until you choose a key under **Editing Key** in the menu, such as Right Command. The first time, LocalFlow asks to download one more model (2.1 GB).
 
-1. Select text in any app, up to 500 words.
+1. Select text in any app, up to 500 words or 4,000 characters.
 2. Hold the editing key, say what to change, and let go. For example: "make this shorter", "turn this into a list", "make it more formal", "translate this to Spanish", "change Tuesday to Thursday".
 3. The edited text replaces the selection, after a second or two for a few sentences and up to 20 seconds for 500 words. **⌘Z** brings the old text back, and **Esc** stops an edit that is still running.
 
-If an edit fails, your text stays as it was. If you click somewhere else before it is done, LocalFlow leaves the result on the clipboard instead of pasting it in the wrong place. The model is small, so read what it wrote: it is good at rewording, lists, corrections and translation, but it can miss a word or add a detail when it writes something longer, such as an email.
+If an edit fails, your text stays as it was. If you select something else or switch apps before it is done, LocalFlow leaves the result on the clipboard instead of pasting it in the wrong place. The last results are also under **Copy Recent** in the menu, which helps with text you can't change, such as a web page. Edits are pasted as plain text, so bold and links in the selection are lost.
+
+The model is small, so read what it wrote. It is best at rewording, lists and corrections. In our tests with new texts, about one edit in five came out wrong: it can lose the point when it shortens, or add a detail to something longer, such as an email. After a translation, check the times and numbers.
 
 ### Microphone
 
@@ -64,7 +66,7 @@ LocalFlow uses the network only to download its models. Recordings and selected 
 
 Speech is [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml) on the Neural Engine and stays loaded. Cleanup is [Muesli Cleanup v15](https://huggingface.co/Muesli-HQ/qwen35-0.8b-muesli-cleanup-v15-mlx-8bit) on the GPU; it loads when you start talking and unloads after 5 idle minutes. If cleanup fails or looks wrong, the raw transcript is pasted.
 
-Editing is [Granite 4.1 3B](https://huggingface.co/mlx-community/granite-4.1-3b-4bit), also on the GPU. It loads while you say the change, uses about 2.2 GB, and unloads after 2 idle minutes. The app in front is asked for its selection; if it doesn't answer, LocalFlow presses ⌘C and puts your clipboard back. To compare models, run `flow-cli --model <folder> --edits Tests/edits.txt`. Results on an M4 MacBook Pro, judged by hand:
+Editing is [Granite 4.1 3B](https://huggingface.co/mlx-community/granite-4.1-3b-4bit), also on the GPU. It loads while you say the change, uses about 2.2 GB, and unloads after 2 idle minutes. The app in front is asked for its selection; if it doesn't answer, LocalFlow presses ⌘C and puts your clipboard back, and does so again before pasting to check that the selection is still the same. To compare models, run `flow-cli --model <folder> --edits Tests/edits.txt`. Results on an M4 MacBook Pro, judged by hand:
 
 | Model | Good edits | Median time | Memory | Download |
 |---|---|---|---|---|

@@ -39,9 +39,11 @@ final class Clipboard {
         copy()
         var text: String?
         while text == nil, Date() < deadline {
-            try? await Task.sleep(for: .milliseconds(15))
+            // A task of its own, so that Escape doesn't cut the wait short and leave the copy behind.
+            await Task { try? await Task.sleep(for: .milliseconds(15)) }.value
             if board.changeCount != before { text = board.string(forType: .string) }
         }
+        if isLineWithoutSelection { text = nil }
         if board.changeCount == before, !wasLent {
             // Nothing arrived, so the clipboard still has what the user copied.
             saved = nil
@@ -50,6 +52,13 @@ final class Clipboard {
             restore()
         }
         return text.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// With nothing selected, VS Code and the editors built on it copy the whole line. They say so in the
+    /// data that Chromium keeps for web pages, which is UTF-16.
+    private var isLineWithoutSelection: Bool {
+        guard let mark = "\"isFromEmptySelection\":true".data(using: .utf16LittleEndian) else { return false }
+        return board.data(forType: .init("org.chromium.web-custom-data"))?.range(of: mark) != nil
     }
 
     /// Returns true if text of ours is still there. It must not be taken for something the user copied.

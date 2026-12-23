@@ -39,7 +39,7 @@ private final class FakeTools: EditingTools {
         try await Task.sleep(for: .milliseconds(50))
         return try answer.get()
     }
-    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome {
+    func replace(_ selection: Selection, with text: String) async throws -> Inserter.Outcome {
         replaced.append("\(selection.text) -> \(text)")
         return outcome
     }
@@ -63,6 +63,12 @@ final class EditingFlowTests: XCTestCase {
         try await speak()
         XCTAssertEqual(tools.asked, ["make it shorter: a long text"])
         XCTAssertEqual(tools.replaced, ["a long text -> short"])
+        XCTAssertEqual(dictation.recent, ["short"])
+    }
+
+    func testAnEditThatCouldNotBePastedStaysInTheMenu() async throws {
+        tools.outcome = .copiedOnly
+        try await speak()
         XCTAssertEqual(dictation.recent, ["short"])
     }
 

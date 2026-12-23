@@ -3,6 +3,8 @@ import Foundation
 /// What Command Mode asks the language model, and which answers it takes.
 enum EditPolicy {
     static let maxWords = 500
+    /// Also stops long text without spaces, such as encoded data. 500 English words are about 3,000 characters.
+    static let maxCharacters = 4_000
     static let maxOutputTokens = 2_048
 
     static let instructions = """
@@ -52,25 +54,30 @@ enum EditPolicy {
     /// Selected text must not be able to open or close a chat turn.
     private static func guarded(_ text: String) -> String { text.replacingOccurrences(of: "<|", with: "< |") }
 
-    static func wordCount(_ text: String) -> Int { text.split(whereSeparator: \.isWhitespace).count }
+    static func fits(_ text: String) -> Bool {
+        // Counting characters first keeps the slower word count away from huge selections.
+        guard text.utf16.count <= maxCharacters else { return false }
+        var words = 0
+        // Also finds the words in languages without spaces between them.
+        text.enumerateSubstrings(in: text.startIndex..., options: [.byWords, .substringNotRequired]) { _, _, _, _ in words += 1 }
+        return words <= maxWords
+    }
 
-    /// Generous, because slower Macs need it and Escape stops an edit anyway.
-    static func timeLimit(for text: String) -> TimeInterval { 15 + Double(wordCount(text)) * 0.12 }
+    /// Generous, because slower Macs need it and Escape stops an edit anyway. Bytes follow the model's
+    /// work better than words or characters do across languages.
+    static func timeLimit(for text: String) -> TimeInterval { 15 + Double(text.utf8.count) * 0.02 }
 
     /// The text to paste, or nil if the answer can't be used.
     static func accept(_ output: String?, original: String) -> String? {
         guard var text = output?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
-        // Wrapping the model added around the text.
-        for (open, close) in [("<text>", "</text>"), ("```", "```"), ("\"", "\""), ("“", "”")]
-        where text.count >= open.count + close.count && text.hasPrefix(open) && text.hasSuffix(close) && !original.contains(open) {
-            text = String(text.dropFirst(open.count).dropLast(close.count))
-            // The name of a language after ```.
-            if open == "```", let line = text.firstIndex(of: "\n") { text = String(text[line...]) }
+        // The tags from the prompt. Quotation marks and ``` stay: the model adds them only when asked to.
+        if text.hasPrefix("<text>"), text.hasSuffix("</text>"), !original.contains("<text>") {
+            text = String(text.dropFirst("<text>".count).dropLast("</text>".count))
         }
         // Two spaces at the end of a line are Markdown for a line break.
         text = text.replacingOccurrences(of: "[ \\t]+(?=\n)", with: "", options: .regularExpression)
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
+        guard text.contains(where: { !$0.isWhitespace && !"\"“”`".contains($0) }) else { return nil }
         if original.contains("<|") { text = text.replacingOccurrences(of: "< |", with: "<|") }
         // A selection often includes the line break or space around the words.
         let space = CharacterSet.whitespacesAndNewlines

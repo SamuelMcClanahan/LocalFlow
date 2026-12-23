@@ -10,12 +10,17 @@ final class EditingTests: XCTestCase {
         for useless in [nil, "", "  \n", "```\n```", "\"\""] { XCTAssertNil(accept(useless), useless ?? "nil") }
     }
 
-    func testRemovesWhatTheModelWrapsAroundTheText() {
-        XCTAssertEqual(accept("\"A better text.\""), "A better text.")
+    func testRemovesTheTagsOfThePromptAndSpacesAtLineEnds() {
         XCTAssertEqual(accept("<text>\nA better text.\n</text>"), "A better text.")
-        XCTAssertEqual(accept("```swift\nlet a = 1\n```"), "let a = 1")
+        XCTAssertEqual(accept("<text>a</text>", "<text>b</text>"), "<text>a</text>", "tags that were selected stay")
         XCTAssertEqual(accept("1. One  \n2. Two"), "1. One\n2. Two")
-        XCTAssertEqual(accept("\"Yes,\" she said, \"now.\"", "\"yes\" she said \"now\""), "\"Yes,\" she said, \"now.\"")
+    }
+
+    func testKeepsQuotationMarksAndCodeBlocks() {
+        for answer in [
+            "\"Done is better than perfect.\"", "“Done is better than perfect.”", "\"Hi,\" she said. \"Bye.\"",
+            "```swift\nlet a = 1\n```", "`let a = 1`",
+        ] { XCTAssertEqual(accept(answer), answer) }
     }
 
     func testKeepsTheSpaceAroundTheSelection() {
@@ -34,10 +39,22 @@ final class EditingTests: XCTestCase {
 
     func testRefusesTooMuchTextWithoutLoadingTheModel() async {
         let editor = Editor(folder: URL(fileURLWithPath: "/nowhere"))
-        do {
-            _ = try await editor.edit(String(repeating: "word ", count: EditPolicy.maxWords + 1), command: "shorten")
-            XCTFail("the text is too long")
-        } catch Editor.Failure.tooLong {} catch { XCTFail("\(error)") }
+        for text in [
+            String(repeating: "word ", count: EditPolicy.maxWords + 1),
+            String(repeating: "x", count: EditPolicy.maxCharacters + 1),
+            String(repeating: "我们明天去北京。", count: 400),
+        ] {
+            do {
+                _ = try await editor.edit(text, command: "shorten")
+                XCTFail("the text is too long")
+            } catch Editor.Failure.tooLong {} catch { XCTFail("\(error)") }
+        }
+    }
+
+    func testTakesTextUpToTheLimits() {
+        XCTAssertTrue(EditPolicy.fits(String(repeating: "word ", count: EditPolicy.maxWords)))
+        XCTAssertTrue(EditPolicy.fits(String(repeating: "x", count: EditPolicy.maxCharacters)))
+        XCTAssertTrue(EditPolicy.fits(String(repeating: "我们明天去北京。", count: 50)))
     }
 
     func testAMissingModelIsAnError() async {

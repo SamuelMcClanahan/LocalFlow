@@ -17,7 +17,7 @@ protocol EditingTools {
     func transcribe(_ samples: [Float]) async throws -> String
     func selection() async -> Selection?
     func edit(_ text: String, command: String) async throws -> String
-    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome
+    func replace(_ selection: Selection, with text: String) async throws -> Inserter.Outcome
 }
 
 private struct RealTools: EditingTools {
@@ -30,7 +30,9 @@ private struct RealTools: EditingTools {
     func transcribe(_ samples: [Float]) async throws -> String { try await transcriber.transcribe(samples) }
     func selection() async -> Selection? { await Selection.read() }
     func edit(_ text: String, command: String) async throws -> String { try await editor.edit(text, command: command) }
-    func replace(_ selection: Selection, with text: String) -> Inserter.Outcome { Inserter.replace(selection, with: text) }
+    func replace(_ selection: Selection, with text: String) async throws -> Inserter.Outcome {
+        try await Inserter.replace(selection, with: text)
+    }
 }
 
 /// Runs one dictation from key press to pasted text, or one spoken edit of the selected text.
@@ -207,8 +209,9 @@ final class Dictation {
             let text = try await editing.edit(selection.text, command: command)
             try Task.checkCancellation()
             guard text != selection.text else { return report("Nothing to change") }
+            let outcome = try await editing.replace(selection, with: text)
             remember(text)
-            switch editing.replace(selection, with: text) {
+            switch outcome {
             case .pasted: if !isRecording { hud.show(.hidden) }
             case .copiedOnly: report("The selection changed. Press ⌘V to paste the edit", seconds: 5)
             }
