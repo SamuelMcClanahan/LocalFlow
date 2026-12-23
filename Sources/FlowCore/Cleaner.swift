@@ -27,13 +27,30 @@ public actor Cleaner {
         MLX.Memory.clearCache()
     }
 
+    /// From recognized speech to the text to paste: names, cleanup, style, then your own replacements.
+    public func write(_ raw: String, style: WritingStyle, cleanup: Bool = true, appName: String? = nil) async throws -> String {
+        let dictionary = PersonalDictionary.load()
+        let names = Names(dictionary.names)
+        var text = names.spell(raw)
+        if cleanup {
+            do {
+                text = names.spell(try await clean(text, appName: appName, names: names.soundingLike(text)))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                NSLog("LocalFlow: cleanup failed, using raw text: \(error)")
+            }
+        }
+        return dictionary.replace(in: style.apply(to: text))
+    }
+
     /// Returns the cleaned text, or `raw` whenever the model's answer can't be trusted.
-    public func clean(_ raw: String, appName: String? = nil) async throws -> String {
+    public func clean(_ raw: String, appName: String? = nil, names: [String] = []) async throws -> String {
         guard CleanupPolicy.shouldClean(raw) else { return raw }
         let container = try await loadedContainer()
         defer { scheduleUnload() }
 
-        let prompt = CleanupPolicy.prompt(transcript: raw, appName: appName)
+        let prompt = CleanupPolicy.prompt(transcript: raw, appName: appName, names: names)
         let deadline = Date().addingTimeInterval(CleanupPolicy.timeLimit(for: raw))
         let output: String? = try await container.perform { context in
             let tokens = context.tokenizer.encode(text: prompt, addSpecialTokens: false)

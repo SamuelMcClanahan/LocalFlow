@@ -20,7 +20,8 @@ There is also a [LocalFlow keyboard for iPhone](https://github.com/SamuelMcClana
 - **Hold Left Option**, speak, and let go. Choose another key in the menu
 - **Double-tap** the key for hands-free, then tap once to finish
 - **Esc** cancels
-- **Edit Dictionary** in the menu teaches it names and words it gets wrong
+- **Writing Style** in the menu goes from Casual (no capitals, little punctuation) through Relaxed to Formal (full sentences). You can give an app its own style, such as Formal in Mail
+- **Edit Dictionary** in the menu teaches it your names and words. Common tech names such as Claude, Codex and DeepSeek are already in
 
 LocalFlow records from the Mac's own microphone by default, even when AirPods are connected: they take seconds to switch to microphone mode and sound worse. Choose another under **Microphone** in the menu.
 
@@ -42,11 +43,13 @@ LocalFlow uses the network once, to download its models. Recordings are never sa
 
 | Path | What it does |
 |---|---|
-| `Sources/FlowCore` | Speech model, cleanup model, model download, dictionary, hotkey logic |
+| `Sources/FlowCore` | Speech model, cleanup model, model download, names, writing styles, hotkey logic |
 | `Sources/LocalFlow` | Menu bar app: keys, microphone, pasting, on-screen pill |
 | `Sources/flow-cli` | Runs both models on audio files, text or the microphone (`--mic 5`), with timings |
 
 Speech is [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml) on the Neural Engine and stays loaded. Cleanup is [Muesli Cleanup v15](https://huggingface.co/Muesli-HQ/qwen35-0.8b-muesli-cleanup-v15-mlx-8bit) on the GPU; it loads when you start talking and unloads after 5 idle minutes. If cleanup fails or looks wrong, the raw transcript is pasted.
+
+Names are matched by sound (`Names.swift`). Clear cases such as "deep seek" are fixed by rule. For unclear ones, such as "cloud" for Claude, the cleanup model sees the possible name and decides from the sentence.
 
 Each model file is pinned to one version and checksum in `ModelPackage.swift`. The models live in `~/Library/Application Support/LocalFlow/Models`.
 

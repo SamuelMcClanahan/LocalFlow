@@ -193,6 +193,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         menu.addItem(submenu("Microphone", microphoneMenu()))
 
+        menu.addItem(submenu("Writing Style", styleMenu()))
+
         let cleanup = item("Clean Up Text", #selector(toggleCleanup))
         cleanup.state = Settings.cleanup ? .on : .off
         menu.addItem(cleanup)
@@ -225,6 +227,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func showAbout() {
         NSApp.activate()
         NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    private func styleMenu() -> NSMenu {
+        let menu = NSMenu()
+        for style in WritingStyle.allCases {
+            let entry = item(style.title, #selector(chooseStyle))
+            entry.representedObject = style.rawValue
+            entry.state = style == Settings.style ? .on : .off
+            menu.addItem(entry)
+        }
+        // Clicking the menu bar leaves the app you are writing in at the front.
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier,
+            id != Bundle.main.bundleIdentifier, let name = app.localizedName
+        else { return menu }
+        let own = NSMenu()
+        for style in [nil] + WritingStyle.allCases {
+            let entry = item(style?.title ?? "Same as Everywhere", #selector(chooseAppStyle))
+            entry.representedObject = [id, style?.rawValue].compactMap { $0 }
+            entry.state = style == Settings.ownStyle(of: id) ? .on : .off
+            own.addItem(entry)
+        }
+        menu.addItem(.separator())
+        menu.addItem(submenu("In \(name)", own))
+        return menu
+    }
+
+    @objc private func chooseStyle(_ sender: NSMenuItem) {
+        guard let style = (sender.representedObject as? String).flatMap(WritingStyle.init) else { return }
+        Settings.style = style
+    }
+
+    @objc private func chooseAppStyle(_ sender: NSMenuItem) {
+        guard let choice = sender.representedObject as? [String], let app = choice.first else { return }
+        Settings.setOwnStyle(choice.dropFirst().first.flatMap(WritingStyle.init), of: app)
     }
 
     private func microphoneMenu() -> NSMenu {
@@ -297,9 +333,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func editDictionary() {
         if !FileManager.default.fileExists(atPath: Paths.dictionary.path) {
             let example = """
-                # Fix words LocalFlow gets wrong. One rule per line; changes apply right away.
-                #   heard text => Written Text
-                #   GitHub          (one term alone fixes only its capitals)
+                # Teach LocalFlow your words, one per line. Changes apply right away.
+                #   Siobhan                   a name to recognize and spell this way
+                #   heard text => Written     replaces what was heard, exactly as written here
 
                 """
             try? FileManager.default.createDirectory(at: Paths.support, withIntermediateDirectories: true)
@@ -321,5 +357,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func openPrivacy(_ pane: String) {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(pane)")!)
+    }
+}
+
+private extension WritingStyle {
+    var title: String {
+        switch self {
+        case .casual: "Casual: no capitals, little punctuation"
+        case .relaxed: "Relaxed: little punctuation"
+        case .formal: "Formal: full sentences"
+        }
     }
 }

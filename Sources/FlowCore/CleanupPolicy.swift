@@ -14,11 +14,13 @@ public enum CleanupPolicy {
         Do not: paraphrase, reword, add words, remove meaningful words, change the meaning in any way, wrap the output in markdown, code fences, tags, labels, or commentary, or repeat the output more than once. Preserve the speaker's original phrasing.
         """
 
-    static func prompt(transcript: String, appName: String?) -> String {
-        var context = ""
-        if let appName, !appName.isEmpty {
-            context = "<APP-CONTEXT>\nApp: \(appName)\n</APP-CONTEXT>\n\n"
-        }
+    static func prompt(transcript: String, appName: String?, names: [String] = []) -> String {
+        var lines: [String] = []
+        if let appName, !appName.isEmpty { lines.append("App: \(appName)") }
+        // The model was trained to take the spelling of names from text on the screen.
+        if !names.isEmpty { lines.append("OCR screen text: \(names.joined(separator: " "))") }
+        let context = lines.isEmpty
+            ? "" : "<APP-CONTEXT>\n\(lines.joined(separator: "\n").prefix(1_200))\n</APP-CONTEXT>\n\n"
         // Dictated text must not be able to open or close a chat turn.
         let safe = transcript.replacingOccurrences(of: "<|", with: "< |")
         return "<|im_start|>user\n\(instructions)\n\n\(context)\(safe)<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n"

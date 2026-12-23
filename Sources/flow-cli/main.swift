@@ -5,6 +5,7 @@ import Foundation
 // flow-cli <audio file>...      transcribe and clean, with timings
 // flow-cli --clean "text"...    cleanup only
 // flow-cli --mic <seconds>      record from the microphone LocalFlow would use, then transcribe and clean
+// Add --style casual|relaxed|formal in front to choose the writing style.
 // Downloads the models first if they are missing. LOCALFLOW_SUPPORT=<folder> uses another data folder.
 func footprintMB() -> Int {
     var info = task_vm_info_data_t()
@@ -54,6 +55,11 @@ func record(_ seconds: Double) async throws -> [Float] {
 
 var arguments = Array(CommandLine.arguments.dropFirst())
 let cleaner = Cleaner()
+var style = WritingStyle.formal
+if arguments.first == "--style", arguments.count > 1 {
+    style = WritingStyle(rawValue: arguments[1]) ?? style
+    arguments.removeFirst(2)
+}
 let cleanOnly = arguments.first == "--clean"
 if cleanOnly { arguments.removeFirst() }
 let useMicrophone = arguments.first == "--mic"
@@ -77,8 +83,8 @@ for argument in arguments {
         raw = try await timed("speech") { try await transcriber.transcribe(audio) }
     }
     print("RAW:   \(raw)")
-    let clean = try await timed("cleanup") { try await cleaner.clean(raw) }
-    print("CLEAN: \(PersonalDictionary.load().apply(to: clean))")
+    let clean = try await timed("cleanup") { try await cleaner.write(raw, style: style) }
+    print("CLEAN: \(clean)")
 }
 await cleaner.unload()
 print("\nafter unloading cleanup: \(footprintMB()) MB")

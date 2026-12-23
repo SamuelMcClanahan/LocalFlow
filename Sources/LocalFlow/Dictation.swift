@@ -126,30 +126,27 @@ final class Dictation {
         recording = nil
         hud.show(.working)
         onChange?()
-        let appName = NSWorkspace.shared.frontmostApplication?.localizedName
+        let app = NSWorkspace.shared.frontmostApplication
+        let style = Settings.style(in: app?.bundleIdentifier)
         // Stop right away, even when an earlier dictation is still being cleaned.
         let audio = Task { [recorder] in
             try await opening.value
             return await recorder.stop(tail: 0.15)
         }
         microphoneClosed = Task { _ = try? await audio.value }
-        enqueue { [weak self] in await self?.process(audio, appName: appName) }
+        enqueue { [weak self] in await self?.process(audio, app: app, style: style) }
     }
 
-    private func process(_ audio: Task<Recorder.Recording, Error>, appName: String?) async {
+    private func process(
+        _ audio: Task<Recorder.Recording, Error>, app: NSRunningApplication?, style: WritingStyle
+    ) async {
         do {
             let recorded = try await audio.value
             let raw = try await transcriber.transcribe(recorded.heard())
             try Task.checkCancellation()
             guard !raw.isEmpty else { return report("Didn't hear anything") }
-            var text = raw
-            if Settings.cleanup {
-                do { text = try await cleaner.clean(raw, appName: appName) } catch is CancellationError {
-                    throw CancellationError()
-                } catch { NSLog("LocalFlow: cleanup failed, using raw text: \(error)") }
-            }
+            let text = try await cleaner.write(raw, style: style, cleanup: Settings.cleanup, appName: app?.localizedName)
             try Task.checkCancellation()
-            text = PersonalDictionary.load().apply(to: text)
             recent = Array(([text] + recent).prefix(10))
             onChange?()
             switch Inserter.insert(text) {

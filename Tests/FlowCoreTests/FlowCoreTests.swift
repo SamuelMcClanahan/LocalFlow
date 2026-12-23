@@ -46,9 +46,10 @@ final class FlowCoreTests: XCTestCase {
 
     func testDictionary() {
         let d = PersonalDictionary(text: "# note\nT max => tmux\nGitHub\n => bad\ncost => $5\n")
-        XCTAssertEqual(d.rules.count, 3)
-        XCTAssertEqual(d.apply(to: "open t max on github, not T maximum"), "open tmux on GitHub, not T maximum")
-        XCTAssertEqual(d.apply(to: "the cost"), "the $5")
+        XCTAssertEqual(d.names, ["GitHub"])
+        XCTAssertEqual(d.replacements.count, 2)
+        XCTAssertEqual(d.replace(in: "open t max, not T maximum"), "open tmux, not T maximum")
+        XCTAssertEqual(d.replace(in: "the cost"), "the $5")
     }
 
     func testCleanupFallsBackToRaw() {
