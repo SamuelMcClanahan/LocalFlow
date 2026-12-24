@@ -7,7 +7,7 @@ public actor Cleaner {
     public init(idleSeconds: Double = 300) {
         model = LocalModel(
             folder: Paths.cleanupModel,
-            warmUp: .exact(CleanupPolicy.prompt(transcript: "Um, this is a, uh, warm up.", appName: nil)),
+            warmUp: CleanupPolicy.prompt(transcript: "Um, this is a, uh, warm up.", appName: nil),
             idleSeconds: idleSeconds)
     }
 
@@ -35,7 +35,7 @@ public actor Cleaner {
     public func clean(_ raw: String, appName: String? = nil, names: [String] = []) async throws -> String {
         guard CleanupPolicy.shouldClean(raw) else { return raw }
         let output = try await model.answer(
-            .exact(CleanupPolicy.prompt(transcript: raw, appName: appName, names: names)),
+            CleanupPolicy.prompt(transcript: raw, appName: appName, names: names),
             maxTokens: CleanupPolicy.maxOutputTokens, seconds: CleanupPolicy.timeLimit(for: raw))
         return CleanupPolicy.accept(output, raw: raw)
     }

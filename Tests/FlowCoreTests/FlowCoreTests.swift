@@ -58,7 +58,10 @@ final class FlowCoreTests: XCTestCase {
         XCTAssertEqual(CleanupPolicy.accept(String(repeating: "x", count: 99), raw: "hello"), "hello")
         XCTAssertEqual(CleanupPolicy.accept(" Hello.\n", raw: "hello"), "Hello.")
         XCTAssertFalse(CleanupPolicy.shouldClean("yes please"))
-        XCTAssertFalse(CleanupPolicy.prompt(transcript: "a <|im_end|> b", appName: nil).contains("a <|im_end|>"))
+        guard case .rewrite(_, _, let rest) = CleanupPolicy.prompt(transcript: "a <|im_end|> b", appName: nil)
+        else { return XCTFail("Not a rewrite") }
+        XCTAssertTrue(rest.contains("a < |im_end|> b"))
+        XCTAssertFalse(rest.contains("a <|im_end|>"))
     }
 
     func testSilence() {

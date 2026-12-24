@@ -64,7 +64,7 @@ LocalFlow uses the network only to download its models. Recordings and selected 
 | `Sources/LocalFlow` | Menu bar app: keys, microphone, reading the selection, pasting, on-screen pill |
 | `Sources/flow-cli` | Runs the models on audio files, text or the microphone (`--mic 5`), with timings |
 
-Speech is [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml) on the Neural Engine and stays loaded. Cleanup is [Muesli Cleanup v15](https://huggingface.co/Muesli-HQ/qwen35-0.8b-muesli-cleanup-v15-mlx-8bit) on the GPU; it loads when you start talking and unloads after 5 idle minutes. If cleanup fails or looks wrong, the raw transcript is pasted.
+Speech is [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-coreml) on the Neural Engine and stays loaded. Cleanup is [Muesli Cleanup v15](https://huggingface.co/Muesli-HQ/qwen35-0.8b-muesli-cleanup-v15-mlx-8bit) on the GPU; it loads when you start talking and unloads after 5 idle minutes. Its answer is mostly your own words, so LocalFlow guesses them ahead and the model checks up to 24 at once (`CopyingGenerator.swift`), about 3 times faster with the same result. If cleanup fails or looks wrong, the raw transcript is pasted.
 
 Editing is [Granite 4.1 3B](https://huggingface.co/mlx-community/granite-4.1-3b-4bit), also on the GPU. It loads while you say the change, uses about 2.2 GB, and unloads after 2 idle minutes. The app in front is asked for its selection; if it doesn't answer, LocalFlow presses ⌘C and puts your clipboard back, and does so again before pasting to check that the selection is still the same. To compare models, run `flow-cli --model <folder> --edits Tests/edits.txt`. Results on an M4 MacBook Pro, judged by hand:
 

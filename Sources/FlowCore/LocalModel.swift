@@ -7,8 +7,9 @@ import Tokenizers
 /// A language model on the GPU. Loads on demand and frees its memory after `idleSeconds` without use.
 actor LocalModel {
     enum Prompt: Sendable {
-        /// Already written the way the model expects it.
-        case exact(String)
+        /// Asks for `text` back with small changes, already written the way the model expects it.
+        /// Every prompt starts with the same `opening`.
+        case rewrite(_ text: String, opening: String, rest: String)
         /// Written with the chat template that came with the model.
         case chat(system: String, turns: [(user: String, assistant: String)] = [], user: String)
     }
@@ -20,11 +21,15 @@ actor LocalModel {
     private var loading: Task<ModelContainer, Error>?
     private var idleTimer: Task<Void, Never>?
     private var memory = PromptMemory()
+    private let longestGuess: Int
+    private var copying: CopyingGenerator
 
-    init(folder: URL, warmUp: Prompt, idleSeconds: Double) {
+    init(folder: URL, warmUp: Prompt, idleSeconds: Double, longestGuess: Int = 24) {
         self.folder = folder
         self.warmUp = warmUp
         self.idleSeconds = idleSeconds
+        self.longestGuess = longestGuess
+        copying = CopyingGenerator(longestGuess: longestGuess)
     }
 
     func load() async throws {
@@ -36,6 +41,7 @@ actor LocalModel {
         idleTimer?.cancel()
         container = nil
         memory = PromptMemory()
+        copying = CopyingGenerator(longestGuess: longestGuess)
         MLX.Memory.clearCache()
     }
 
@@ -44,7 +50,12 @@ actor LocalModel {
         let container = try await loadedContainer()
         defer { scheduleUnload() }
         let deadline = Date().addingTimeInterval(seconds)
-        let output: String? = try await container.perform { [memory] context in
+        let output: String? = try await container.perform { [memory, copying] context in
+            if case .rewrite(let text, let opening, let rest) = prompt {
+                return try Self.rewrite(
+                    text, opening: opening, rest: rest, maxTokens: maxTokens, copying, context,
+                    shouldStop: { Date() > deadline || Task.isCancelled })
+            }
             let end = context.tokenizer.convertTokenToId("<|im_end|>")
             var result: [Int] = []
             var finished = false
@@ -62,10 +73,23 @@ actor LocalModel {
         return output
     }
 
+    private static func rewrite(
+        _ text: String, opening: String, rest: String, maxTokens: Int, _ copying: CopyingGenerator,
+        _ context: ModelContext, shouldStop: () -> Bool
+    ) throws -> String? {
+        let tokenizer = context.tokenizer
+        guard let end = tokenizer.convertTokenToId("<|im_end|>") else { return nil }
+        func tokens(_ text: String) -> [Int] { tokenizer.encode(text: text, addSpecialTokens: false) }
+        return try copying.generate(
+            tokens(opening + rest), opening: tokens(opening), copying: tokens(text), end: end, maxTokens: maxTokens,
+            context: context, shouldStop: shouldStop
+        ).map { tokenizer.decode(tokenIds: $0, skipSpecialTokens: true) }
+    }
+
     private static func tokens(_ prompt: Prompt, _ tokenizer: any MLXLMCommon.Tokenizer) throws -> [Int] {
         switch prompt {
-        case .exact(let text):
-            return tokenizer.encode(text: text, addSpecialTokens: false)
+        case .rewrite(_, let opening, let rest):
+            return tokenizer.encode(text: opening + rest, addSpecialTokens: false)
         case .chat(let system, let turns, let user):
             let earlier = turns.flatMap { [["role": "user", "content": $0.user], ["role": "assistant", "content": $0.assistant]] }
             return try tokenizer.applyChatTemplate(
@@ -78,12 +102,17 @@ actor LocalModel {
         idleTimer?.cancel()
         if let container { return container }
         if let loading { return try await loading.value }
-        let task = Task { [folder, warmUp, memory] in
+        let task = Task { [folder, warmUp, memory, copying] in
             MLX.Memory.cacheLimit = 64 * 1024 * 1024
             let container = try await LLMModelFactory.shared.loadContainer(
                 from: folder, using: LocalTokenizerLoader())
             // One short answer compiles the GPU kernels, so the first real one is fast.
             try await container.perform { context in
+                if case .rewrite(let text, let opening, let rest) = warmUp {
+                    _ = try Self.rewrite(
+                        text, opening: opening, rest: rest, maxTokens: 24, copying, context, shouldStop: { false })
+                    return
+                }
                 _ = try memory.generate(
                     try Self.tokens(warmUp, context.tokenizer), maxTokens: 8, context: context, onToken: { _ in .more })
             }
